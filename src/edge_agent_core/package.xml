@@ -1,0 +1,24 @@
+<?xml version="1.0"?>
+<?xml-model href="http://download.ros.org/schema/package_format3.xsd" schematypens="http://www.w3.org/2001/XMLSchema"?>
+<package format="3">
+  <name>edge_agent_core</name>
+  <version>0.1.0</version>
+  <description>
+    Zing1 Kit Edge AgentFramework SDK 核心 (S02.2): DevicePlugin 插件接口、
+    DeviceAgent 四步主体、Transport 抽象、MCAP 本地缓冲写入。
+  </description>
+  <maintainer email="luan.tao@ue.edu.ph">栾涛</maintainer>
+  <license>Proprietary</license>
+
+  <buildtool_depend>ament_cmake</buildtool_depend>
+
+  <depend>mcap_vendor</depend>
+
+  <test_depend>ament_lint_auto</test_depend>
+  <test_depend>ament_lint_common</test_depend>
+  <test_depend>ament_cmake_gtest</test_depend>
+
+  <export>
+    <build_type>ament_cmake</build_type>
+  </export>
+</package>

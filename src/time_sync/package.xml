@@ -1,0 +1,28 @@
+<?xml version="1.0"?>
+<?xml-model href="http://download.ros.org/schema/package_format3.xsd" schematypens="http://www.w3.org/2001/XMLSchema"?>
+<package format="3">
+  <name>time_sync</name>
+  <version>0.1.0</version>
+  <description>
+    S01 PTP 时间同步服务: GRTC/PTP 时钟源 HAL + 同步偏差监控(&lt;1ms 告警) +
+    /clock/sync 状态发布。眼镜为 GRTC 主时钟。
+  </description>
+  <maintainer email="luan.tao@ue.edu.ph">栾涛</maintainer>
+  <license>Proprietary</license>
+
+  <buildtool_depend>ament_cmake</buildtool_depend>
+
+  <depend>rclcpp</depend>
+  <depend>edge_agent_msgs</depend>
+
+  <exec_depend>launch</exec_depend>
+  <exec_depend>launch_ros</exec_depend>
+
+  <test_depend>ament_lint_auto</test_depend>
+  <test_depend>ament_lint_common</test_depend>
+  <test_depend>ament_cmake_gtest</test_depend>
+
+  <export>
+    <build_type>ament_cmake</build_type>
+  </export>
+</package>

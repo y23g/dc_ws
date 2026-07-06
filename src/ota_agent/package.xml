@@ -1,0 +1,24 @@
+<?xml version="1.0"?>
+<?xml-model href="http://download.ros.org/schema/package_format3.xsd" schematypens="http://www.w3.org/2001/XMLSchema"?>
+<package format="3">
+  <name>ota_agent</name>
+  <version>0.1.0</version>
+  <description>
+    S10 OTA 升级: 版本管理 + RSA-2048 签名清单校验 + 双 bank 槽位管理与失败回滚。
+    bsdiff 差分压缩在打包端集成。
+  </description>
+  <maintainer email="luan.tao@ue.edu.ph">栾涛</maintainer>
+  <license>Proprietary</license>
+
+  <buildtool_depend>ament_cmake</buildtool_depend>
+
+  <depend>crypto</depend>
+
+  <test_depend>ament_lint_auto</test_depend>
+  <test_depend>ament_lint_common</test_depend>
+  <test_depend>ament_cmake_gtest</test_depend>
+
+  <export>
+    <build_type>ament_cmake</build_type>
+  </export>
+</package>

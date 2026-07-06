@@ -1,0 +1,18 @@
+# 采集会话动作 (A01, 8态 FSM 由 ROS2 Action Server 驱动)
+# --- Goal ---
+string operator_id      # 操作员 ID (IF-03 登录绑定)
+string scene            # 场景标签
+string[] devices        # 参与设备 SN 列表
+uint64 start_ts_ns      # 起始 GRTC 时间戳
+---
+# --- Result ---
+string session_id       # 会话 ID
+string file_sha256      # 整文件 SHA256 (IF-27)
+float32 quality_score   # 质量分 0~100 (云端回填, 本地可为 -1)
+uint32 frames_total     # 总帧数
+uint32 frames_dropped   # 丢帧数
+---
+# --- Feedback ---
+uint8 state             # 当前 FSM 状态 (见 SessionState 常量)
+uint32 frames_recorded  # 已录帧数
+float32 storage_free_gb # 存储剩余 GB
