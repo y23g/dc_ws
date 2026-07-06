@@ -1,0 +1,22 @@
+<?xml version="1.0"?>
+<?xml-model href="http://download.ros.org/schema/package_format3.xsd" schematypens="http://www.w3.org/2001/XMLSchema"?>
+<package format="3">
+  <name>calibration</name>
+  <version>0.1.0</version>
+  <description>
+    A03 动态标定: T-Pose+握拳两步协议采集 + 重力对齐/陀螺零偏/磁北/力弯曲基线
+    算法 + 质量评分 + 结果持久化 (生产写 PostgreSQL)。
+  </description>
+  <maintainer email="luan.tao@ue.edu.ph">栾涛</maintainer>
+  <license>Proprietary</license>
+
+  <buildtool_depend>ament_cmake</buildtool_depend>
+
+  <test_depend>ament_lint_auto</test_depend>
+  <test_depend>ament_lint_common</test_depend>
+  <test_depend>ament_cmake_gtest</test_depend>
+
+  <export>
+    <build_type>ament_cmake</build_type>
+  </export>
+</package>

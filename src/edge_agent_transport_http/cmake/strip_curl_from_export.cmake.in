@@ -1,0 +1,19 @@
+# Post-install script: strip CURL::libcurl from generated ament export file.
+# ament 写 INTERFACE_LINK_LIBRARIES 时把 PRIVATE link lib (CURL::libcurl) 也包含进去,
+# 下游 cmake 找不到 CURL::libcurl target 就报错.
+# 这个脚本在 install 阶段被 cmake 调用, 用 file(READ)+file(WRITE) 把 ;CURL::libcurl; 改成 ;
+# 然后下游 link 时 transport_http 已经把 CURL::libcurl PRIVATE link 进自己 .so, 不会再传播.
+
+set(_export_file "${CMAKE_INSTALL_PREFIX}/share/@PROJECT_NAME@/cmake/export_@PROJECT_NAME@Export.cmake")
+set(_export_release "${CMAKE_INSTALL_PREFIX}/share/@PROJECT_NAME@/cmake/export_@PROJECT_NAME@Export-release.cmake")
+
+foreach(_f "${_export_file}" "${_export_release}")
+  if(EXISTS "${_f}")
+    file(READ "${_f}" _content)
+    if(_content MATCHES "CURL::libcurl")
+      string(REPLACE ";CURL::libcurl;" ";" _content "${_content}")
+      file(WRITE "${_f}" "${_content}")
+      message(STATUS "[@PROJECT_NAME@] stripped CURL::libcurl from ${_f}")
+    endif()
+  endif()
+endforeach()

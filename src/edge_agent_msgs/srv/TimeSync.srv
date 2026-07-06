@@ -1,0 +1,5 @@
+# 时间同步指令 (IF-06, SPACE Box→GLASSES)
+uint64 grtc_master_ts   # GRTC 主时钟纳秒时间戳
+---
+bool ack                # 确认
+int64 ts_offset_ns      # 从端时钟偏移量 ns

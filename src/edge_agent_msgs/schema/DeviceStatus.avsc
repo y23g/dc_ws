@@ -1,0 +1,17 @@
+{
+  "type": "record",
+  "namespace": "ai.zing1.raw",
+  "name": "DeviceStatus",
+  "doc": "IF-29/S11 设备状态; 与 msg/DeviceStatus.msg 对齐",
+  "fields": [
+    {"name": "device_id", "type": "string"},
+    {"name": "battery_pct", "type": "int"},
+    {"name": "storage_free_gb", "type": "float"},
+    {"name": "signal_quality", "type": "int"},
+    {"name": "clock_drift_ns", "type": "long"},
+    {"name": "cpu_pct", "type": "int"},
+    {"name": "mem_pct", "type": "int"},
+    {"name": "temp_c", "type": "int"},
+    {"name": "ts", "type": "long"}
+  ]
+}

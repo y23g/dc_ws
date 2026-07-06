@@ -1,0 +1,20 @@
+<?xml version="1.0"?>
+<?xml-model href="http://download.ros.org/schema/packageformat3.xsd" schematypens="http://www.w3.org/2001/XMLSchema"?>
+<package format="3">
+  <name>cloud_bridge_ros</name>
+  <version>0.1.0</version>
+  <description>ROS2 bridge nodes between edge_agent_topics and cloud (JeecgBoot)</description>
+  <maintainer email="rpdzkj@example.com">Zing1 Kit</maintainer>
+  <license>LicenseRef-Proprietary</license>
+  <buildtool_depend>ament_cmake</buildtool_depend>
+  <depend>rclcpp</depend>
+  <depend>std_msgs</depend>
+  <depend>edge_agent_msgs</depend>
+  <depend>edge_agent_core</depend>
+  <depend>edge_agent_transport_http</depend>
+  <depend>uploader</depend>
+  <test_depend>ament_lint_auto</test_depend>
+  <export>
+    <build_type>ament_cmake</build_type>
+  </export>
+</package>

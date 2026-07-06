@@ -1,0 +1,11 @@
+{
+  "type": "record",
+  "namespace": "ai.zing1.raw",
+  "name": "ForceMatrix",
+  "doc": "IF-16 力觉阵列 16x16=256 通道; 与 msg/ForceMatrix.msg 对齐",
+  "fields": [
+    {"name": "grtc_ts_ns", "type": "long", "doc": "GRTC 纳秒时间戳"},
+    {"name": "matrix", "type": {"type": "array", "items": "int"}, "doc": "256 个 uint16, 行优先"},
+    {"name": "seq", "type": "long", "doc": "包序号"}
+  ]
+}

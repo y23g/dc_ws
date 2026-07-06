@@ -1,0 +1,13 @@
+{
+  "type": "record",
+  "namespace": "ai.zing1.raw",
+  "name": "SessionState",
+  "doc": "A01 会话状态; 与 msg/SessionState.msg 对齐 (常量字段不进 Avro)",
+  "fields": [
+    {"name": "session_id", "type": "string"},
+    {"name": "state", "type": "int", "doc": "0..7 八态"},
+    {"name": "operator_id", "type": "string"},
+    {"name": "scene", "type": "string"},
+    {"name": "start_ts_ns", "type": "long"}
+  ]
+}

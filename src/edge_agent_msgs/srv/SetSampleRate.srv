@@ -1,0 +1,6 @@
+# 设置采样率 (IF-08, GLASSES→手套 经 SPACE 编排)
+uint16 force_hz         # 压力传感采样率 (默认 100)
+uint16 flex_hz          # 弯曲传感采样率 (默认 200)
+uint16 imu_hz           # IMU 采样率 (默认 200)
+---
+bool ack                # 确认

@@ -1,0 +1,13 @@
+{
+  "type": "record",
+  "namespace": "ai.zing1.raw",
+  "name": "Annotation",
+  "doc": "A04 事件打点; 与 msg/Annotation.msg 对齐",
+  "fields": [
+    {"name": "session_id", "type": "string"},
+    {"name": "ts_ns", "type": "long", "doc": "GRTC 纳秒时间戳"},
+    {"name": "label", "type": "string"},
+    {"name": "confidence", "type": "float"},
+    {"name": "annotator_id", "type": "string"}
+  ]
+}

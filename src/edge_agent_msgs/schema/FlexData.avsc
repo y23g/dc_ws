@@ -1,0 +1,11 @@
+{
+  "type": "record",
+  "namespace": "ai.zing1.raw",
+  "name": "FlexData",
+  "doc": "IF-17 弯曲传感 10 通道; 与 msg/FlexData.msg 对齐",
+  "fields": [
+    {"name": "grtc_ts_ns", "type": "long", "doc": "GRTC 纳秒时间戳"},
+    {"name": "channels", "type": {"type": "array", "items": "int"}, "doc": "10 个 uint16"},
+    {"name": "seq", "type": "long", "doc": "包序号"}
+  ]
+}

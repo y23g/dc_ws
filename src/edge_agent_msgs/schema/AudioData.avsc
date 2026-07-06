@@ -1,0 +1,13 @@
+{
+  "type": "record",
+  "namespace": "ai.zing1.raw",
+  "name": "AudioData",
+  "doc": "IF-14 三路麦克风 PCM; 与 msg/AudioData.msg 对齐",
+  "fields": [
+    {"name": "grtc_ts_ns", "type": "long", "doc": "GRTC 纳秒时间戳"},
+    {"name": "samples", "type": {"type": "array", "items": "float"}, "doc": "channel-major"},
+    {"name": "samples_per_channel", "type": "long"},
+    {"name": "sample_rate", "type": "long"},
+    {"name": "channels", "type": "int"}
+  ]
+}
