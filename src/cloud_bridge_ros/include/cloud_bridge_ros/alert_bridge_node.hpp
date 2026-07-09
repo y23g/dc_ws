@@ -3,24 +3,27 @@
 
 #include <memory>
 
-#include <rclcpp/rclcpp.hpp>
-#include <edge_agent_msgs/msg/system_alert.hpp>
-#include <edge_agent_core/transport.hpp>
+#include "cloud_bridge_ros/cloud_bridge_config.hpp"
+#include "edge_agent_core/transport.hpp"
+#include "edge_agent_msgs/msg/system_alert.hpp"
+#include "rclcpp/rclcpp.hpp"
 
 namespace cloud_bridge_ros {
 
-/// 订阅 /system_alert，level >= LEVEL_ERROR 时调用 transport->post_alert()
 class AlertBridgeNode : public rclcpp::Node {
  public:
   explicit AlertBridgeNode(
       std::shared_ptr<edge_agent_core::Transport> transport,
       const rclcpp::NodeOptions& options = rclcpp::NodeOptions());
+
  private:
-  void on_alert(const edge_agent_msgs::msg::SystemAlert::SharedPtr msg);
+  void OnAlert(const edge_agent_msgs::msg::SystemAlert::SharedPtr msg);
+
+  CloudBridgeConfig config_;
   std::shared_ptr<edge_agent_core::Transport> transport_;
   rclcpp::Subscription<edge_agent_msgs::msg::SystemAlert>::SharedPtr sub_;
 };
 
 }  // namespace cloud_bridge_ros
 
-#endif  // ALERT_BRIDGE_NODE_HPP_
+#endif  // CLOUD_BRIDGE_ROS__ALERT_BRIDGE_NODE_HPP_

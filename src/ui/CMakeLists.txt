@@ -13,6 +13,8 @@ find_package(ament_cmake REQUIRED)
 find_package(rclcpp REQUIRED)
 find_package(edge_agent_msgs REQUIRED)
 find_package(diagnostic_msgs REQUIRED)
+find_package(rosbag2_interfaces REQUIRED)
+find_package(std_msgs REQUIRED)
 
 add_library(ui_lib
   src/screen_model.cpp
@@ -23,7 +25,12 @@ target_include_directories(ui_lib PUBLIC
 
 add_executable(ui_node src/ui_node.cpp)
 target_link_libraries(ui_node ui_lib)
-ament_target_dependencies(ui_node rclcpp edge_agent_msgs diagnostic_msgs)
+ament_target_dependencies(ui_node
+  rclcpp
+  edge_agent_msgs
+  diagnostic_msgs
+  rosbag2_interfaces
+  std_msgs)
 
 install(TARGETS ui_node DESTINATION lib/${PROJECT_NAME})
 

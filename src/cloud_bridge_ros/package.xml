@@ -13,6 +13,8 @@
   <depend>edge_agent_core</depend>
   <depend>edge_agent_transport_http</depend>
   <depend>uploader</depend>
+  <depend>crypto</depend>
+  <depend>sqlite3</depend>
   <test_depend>ament_lint_auto</test_depend>
   <export>
     <build_type>ament_cmake</build_type>

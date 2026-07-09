@@ -5,6 +5,7 @@
 #include <sys/types.h>
 
 #include <cstdio>
+#include <filesystem>
 #include <fstream>
 #include <sstream>
 #include <stdexcept>
@@ -23,6 +24,7 @@
 namespace edge_agent_transport_http {
 
 namespace {
+namespace fs = std::filesystem;
 
 // 把 OpenSSL 错误栈拼成单行字符串，方便上层打日志。
 std::string openssl_error(const char* ctx) {
@@ -55,6 +57,14 @@ void chmod_0600(const std::string& path) {
 #else
   ::chmod(path.c_str(), S_IRUSR | S_IWUSR);  // 0600
 #endif
+}
+
+void ensure_parent_dir(const std::string& path) {
+  if (path.empty()) return;
+  const fs::path parent = fs::path(path).parent_path();
+  if (!parent.empty()) {
+    fs::create_directories(parent);
+  }
 }
 
 }  // namespace
@@ -131,6 +141,7 @@ std::string CertManager::ensure_private_key() {
     EVP_PKEY_free(pkey);
     throw std::runtime_error("CertManager: key_path_ not set");
   }
+  ensure_parent_dir(key_path_);
   BIO* kb = BIO_new_file(key_path_.c_str(), "w");
   if (!kb) {
     EVP_PKEY_free(pkey);
@@ -257,6 +268,7 @@ void CertManager::save_cert(const std::string& path, const std::string& pem) {
   if (target.empty()) {
     throw std::runtime_error("CertManager: cert path is empty");
   }
+  ensure_parent_dir(target);
   std::ofstream ofs(target, std::ios::binary | std::ios::trunc);
   if (!ofs) {
     throw std::runtime_error("CertManager: cannot open cert file for write: " + target);

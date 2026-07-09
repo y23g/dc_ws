@@ -12,6 +12,7 @@ endif()
 find_package(ament_cmake REQUIRED)
 find_package(rclcpp REQUIRED)
 find_package(edge_agent_msgs REQUIRED)
+find_package(std_msgs REQUIRED)
 
 add_library(event_marker_lib
   src/button_recognizer.cpp
@@ -28,7 +29,10 @@ add_executable(button_input_node src/button_input_node.cpp)
 target_link_libraries(button_input_node event_marker_lib)
 ament_target_dependencies(button_input_node rclcpp edge_agent_msgs)
 
-install(TARGETS event_marker_node button_input_node DESTINATION lib/${PROJECT_NAME})
+add_executable(flow_control_node src/flow_control_node.cpp)
+ament_target_dependencies(flow_control_node rclcpp edge_agent_msgs std_msgs)
+
+install(TARGETS event_marker_node button_input_node flow_control_node DESTINATION lib/${PROJECT_NAME})
 
 if(BUILD_TESTING)
   find_package(ament_lint_auto REQUIRED)

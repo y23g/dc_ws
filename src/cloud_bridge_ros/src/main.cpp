@@ -13,6 +13,7 @@
 #include "cloud_bridge_ros/heartbeat_bridge_node.hpp"
 #include "cloud_bridge_ros/session_bridge_node.hpp"
 #include "cloud_bridge_ros/alert_bridge_node.hpp"
+#include "cloud_bridge_ros/operator_sync_node.hpp"
 
 namespace {
 
@@ -44,6 +45,8 @@ int main(int argc, char** argv) {
     node = std::make_shared<cloud_bridge_ros::SessionBridgeNode>(nullptr, options);
   } else if (node_type == "alert_bridge_node") {
     node = std::make_shared<cloud_bridge_ros::AlertBridgeNode>(nullptr, options);
+  } else if (node_type == "operator_sync_node") {
+    node = std::make_shared<cloud_bridge_ros::OperatorSyncNode>(nullptr, options);
   } else {
     RCLCPP_ERROR(rclcpp::get_logger("cloud_bridge"),
                  "未知节点类型: %s (argv[0]=%s) — 应为 heartbeat/session/alert_bridge_node",

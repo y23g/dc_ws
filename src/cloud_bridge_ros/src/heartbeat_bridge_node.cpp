@@ -1,85 +1,131 @@
 // Copyright 2026 Zing1 Kit Project. SPDX-License-Identifier: LicenseRef-Proprietary
-// 心跳桥接节点：订阅 /device_status，每 30s 调一次 transport->heartbeat()
 #include "cloud_bridge_ros/heartbeat_bridge_node.hpp"
 
 #include <chrono>
 #include <memory>
+#include <sstream>
 #include <string>
 
-#include "rclcpp/rclcpp.hpp"
-#include "edge_agent_transport_http/http_mtls_transport.hpp"
-
 namespace cloud_bridge_ros {
+namespace {
 
-using namespace std::chrono_literals;
-
-// try declare, 捕获重复声明异常 (launch 文件可能先 declare 了)
-static void try_declare(rclcpp::Node* n, const std::string& name, const std::string& def) {
-  try {
-    n->declare_parameter(name, def);
-  } catch (const rclcpp::exceptions::ParameterAlreadyDeclaredException&) {
-    // 已经 declare 过 (来自 launch 文件), 忽略
-  }
+bool IsSpaceBoxDevice(const std::string& device_id,
+                      const std::string& configured_sn) {
+  return device_id.empty() || device_id == configured_sn ||
+         device_id == "SPACE" || device_id == "SPACE_BOX";
 }
+
+std::string BoolString(bool value) {
+  return value ? "true" : "false";
+}
+
+}  // namespace
 
 HeartbeatBridgeNode::HeartbeatBridgeNode(
     std::shared_ptr<edge_agent_core::Transport> transport,
     const rclcpp::NodeOptions& options)
     : Node("heartbeat_bridge_node", options) {
-  // 如果有外部 transport 注入就用 (向后兼容); 否则从 ROS 参数构造
-  if (transport) {
-    transport_ = std::move(transport);
-    RCLCPP_INFO(get_logger(), "使用外部 transport 注入");
-  } else {
-    try_declare(this, "jeecgboot_url", "https://192.168.1.50:8443");
-    try_declare(this, "cert_path", "/var/lib/zing1/certs/device.crt");
-    try_declare(this, "key_path", "/var/lib/zing1/certs/device.key");
-    try_declare(this, "jwt_cache_path", "/var/lib/zing1/jwt_cache.json");
+  config_ = LoadCloudBridgeConfig(this);
+  transport_ = transport ? std::move(transport) : CreateHttpTransport(config_);
+  last_payload_.sensor_status["device_sn"] = config_.device_sn;
+  last_payload_.sensor_status["status"] = "UNKNOWN";
 
-    std::string base_url = get_parameter("jeecgboot_url").as_string();
-    auto http = std::make_shared<edge_agent_transport_http::HttpMtlsTransport>(base_url);
-    http->set_cert_paths(
-        get_parameter("cert_path").as_string(),
-        get_parameter("key_path").as_string());
-    http->set_jwt_cache_path(
-        get_parameter("jwt_cache_path").as_string());
-    transport_ = http;
-    RCLCPP_INFO(get_logger(), "已构造 HttpMtlsTransport 实例, jeecgboot_url=%s",
-                base_url.c_str());
-  }
-
-  // 订阅设备状态
   sub_ = create_subscription<edge_agent_msgs::msg::DeviceStatus>(
-      "/device_status", 10,
+      "/device/status", 10,
       [this](const edge_agent_msgs::msg::DeviceStatus::SharedPtr msg) {
-        on_status(msg);
+        OnStatus(msg);
       });
 
-  // 30s 心跳定时器
   timer_ = create_wall_timer(
-      30s,
-      [this]() {
-        if (transport_) {
-          bool ok = transport_->heartbeat(last_payload_);
-          RCLCPP_DEBUG(get_logger(),
-                       "heartbeat %s", ok ? "OK" : "FAIL");
-        }
+      std::chrono::seconds(config_.heartbeat_interval_seconds), [this] {
+        SendHeartbeat();
       });
 
-  RCLCPP_INFO(get_logger(), "heartbeat_bridge_node 启动 (30s 周期)");
+  RCLCPP_INFO(get_logger(), "heartbeat_bridge_node ready: topic=/device/status interval=%ds",
+              config_.heartbeat_interval_seconds);
 }
 
-void HeartbeatBridgeNode::on_status(
+void HeartbeatBridgeNode::OnStatus(
     const edge_agent_msgs::msg::DeviceStatus::SharedPtr msg) {
-  last_payload_.battery_pct = msg->battery_pct;
-  last_payload_.storage_free_gb = msg->storage_free_gb;
-  last_payload_.cpu_pct = msg->cpu_pct;
-  last_payload_.mem_pct = msg->mem_pct;
-  last_payload_.ts_ns = msg->ts;
+  const std::string device_id =
+      msg->device_id.empty() ? config_.device_sn : msg->device_id;
+  LatestStatus status;
+  status.battery_pct = msg->battery_pct;
+  status.storage_free_gb = msg->storage_free_gb;
+  status.signal_quality = msg->signal_quality;
+  status.clock_drift_ns = msg->clock_drift_ns;
+  status.cpu_pct = msg->cpu_pct;
+  status.mem_pct = msg->mem_pct;
+  status.temp_c = msg->temp_c;
+  status.ts = msg->ts;
+  latest_by_device_[device_id] = status;
+
+  if (IsSpaceBoxDevice(device_id, config_.device_sn)) {
+    last_payload_.battery_pct = msg->battery_pct;
+    last_payload_.storage_free_gb = msg->storage_free_gb;
+    last_payload_.cpu_pct = msg->cpu_pct;
+    last_payload_.mem_pct = msg->mem_pct;
+    last_payload_.ts_ns = msg->ts;
+  } else if (last_payload_.ts_ns == 0) {
+    last_payload_.ts_ns = msg->ts;
+  }
+
+  RebuildSensorStatus();
+  if (!sent_first_status_) {
+    sent_first_status_ = true;
+    first_send_timer_ = create_wall_timer(std::chrono::seconds(2), [this] {
+      first_send_timer_->cancel();
+      SendHeartbeat();
+    });
+  }
+}
+
+void HeartbeatBridgeNode::RebuildSensorStatus() {
   last_payload_.sensor_status.clear();
-  last_payload_.sensor_status["device_id"] = msg->device_id;
-  last_payload_.sensor_status["signal_quality"] =
-      std::to_string(msg->signal_quality);
+  last_payload_.sensor_status["device_sn"] = config_.device_sn;
+  last_payload_.sensor_status["device_id"] = config_.device_sn;
+  last_payload_.sensor_status["status"] = "ONLINE";
+  last_payload_.sensor_status["device_count"] =
+      std::to_string(latest_by_device_.size());
+
+  std::ostringstream devices;
+  bool first = true;
+  for (const auto& [device_id, status] : latest_by_device_) {
+    if (!first) devices << ",";
+    first = false;
+    devices << device_id;
+
+    const std::string prefix = device_id + ".";
+    last_payload_.sensor_status[prefix + "status"] = "ONLINE";
+    last_payload_.sensor_status[prefix + "battery_pct"] =
+        std::to_string(static_cast<unsigned>(status.battery_pct));
+    last_payload_.sensor_status[prefix + "signal_quality"] =
+        std::to_string(static_cast<unsigned>(status.signal_quality));
+    last_payload_.sensor_status[prefix + "clock_drift_ns"] =
+        std::to_string(status.clock_drift_ns);
+    last_payload_.sensor_status[prefix + "temp_c"] =
+        std::to_string(static_cast<int>(status.temp_c));
+    last_payload_.sensor_status[prefix + "ts_ns"] = std::to_string(status.ts);
+    last_payload_.sensor_status[prefix + "simulated"] =
+        BoolString(device_id.find("_SIM_") != std::string::npos);
+  }
+  last_payload_.sensor_status["devices"] = devices.str();
+}
+
+void HeartbeatBridgeNode::SendHeartbeat() {
+  if (!transport_) return;
+  const bool ok = transport_->heartbeat(last_payload_);
+  if (ok) {
+    RCLCPP_INFO(get_logger(),
+                "cloud heartbeat OK device=%s cpu=%.0f mem=%.0f battery=%u devices=%zu",
+                config_.device_sn.c_str(), last_payload_.cpu_pct,
+                last_payload_.mem_pct,
+                static_cast<unsigned>(last_payload_.battery_pct),
+                latest_by_device_.size());
+  } else {
+    RCLCPP_WARN(get_logger(), "cloud heartbeat FAIL device=%s",
+                config_.device_sn.c_str());
+  }
 }
 
 }  // namespace cloud_bridge_ros

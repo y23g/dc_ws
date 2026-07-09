@@ -19,6 +19,9 @@
 #include "ui/screen_model.hpp"
 
 #include "edge_agent_msgs/msg/button_event.hpp"
+#include "rosbag2_interfaces/srv/pause.hpp"
+#include "rosbag2_interfaces/srv/resume.hpp"
+#include "rosbag2_interfaces/srv/stop.hpp"
 #include "std_msgs/msg/string.hpp"
 #include "edge_agent_msgs/msg/system_alert.hpp"
 #include "std_msgs/msg/bool.hpp"
@@ -48,64 +51,78 @@ class UiNode : public rclcpp::Node {
       }
     }
 
-    // 启动时进入 INIT 自检屏，让用户能看到自检过程
-    model_.set_screen_init();
+    // 启动时进入 HOME 待机屏；K1 长按启动完整采集流程后再进入 INIT。
+    model_.set_screen_home();
     init_first_render_done_ = false;
     init_max_items_ = 0;
 
-    // 系统告警发布（K1 长按 3s 关机用）
+    // 系统告警发布（保留 K1 长按 3s 关机用）
     alert_pub_ = create_publisher<edge_agent_msgs::msg::SystemAlert>(
         "/system_alert", 10);
 
     // 会话状态发布（K3 短按 暂停/恢复用）
     session_state_pub_ = create_publisher<edge_agent_msgs::msg::SessionState>(
         "/session/state", 10);
+    bag_pause_client_ =
+        create_client<rosbag2_interfaces::srv::Pause>("/zing1_bag_recorder/pause");
+    bag_resume_client_ =
+        create_client<rosbag2_interfaces::srv::Resume>("/zing1_bag_recorder/resume");
+    bag_stop_client_ =
+        create_client<rosbag2_interfaces::srv::Stop>("/zing1_bag_recorder/stop");
 
     // 按键事件订阅（button_input_node 发布）
-    // 注：物理 K1 未接好时，可以用 `ros2 topic pub /button_event ...` 手动发事件验证
+    // 物理 K1=IO14 控屏，物理 K2=IO13 控制采集开始/暂停。
     button_sub_ = create_subscription<edge_agent_msgs::msg::ButtonEvent>(
         "/button_event", 10,
         [this](const edge_agent_msgs::msg::ButtonEvent& be) {
-          if (be.button_id != 1 && be.button_id != 3 && be.button_id != 4) return;
+          if (be.button_id != 1 && be.button_id != 2 &&
+              be.button_id != 3 && be.button_id != 4) return;
           if (be.event_type == 1) {       // EVENT_LONG_PRESS
             if (be.button_id == 1) {
-              handle_k1_long_press();     // K1 长按 → 关机
+              handle_k1_long_press();     // K1 长按由 flow_control_node 启停完整流程
+            } else if (be.button_id == 2) {
+              handle_k2_long_press();     // K2 长按 → 结束采集
             }
           } else if (be.event_type == 0) { // EVENT_SHORT_PRESS
-            if (be.button_id == 4) {
-              handle_k4_short_press();    // K4 短按 → 开关屏
+            if (be.button_id == 1 || be.button_id == 4) {
+              handle_k4_short_press();    // K1/兼容K4 短按 → 开关屏
+            } else if (be.button_id == 2) {
+              handle_k2_short_press();    // K2 短按 → 开始/暂停/继续采集
             } else if (be.button_id == 3) {
               handle_k3_short_press();    // K3 短按 → 暂停/恢复采集
-            } else {
-              handle_k1_short_press();
             }
           }
         });
 
-    // 指纹识别结果订阅（验证成功 → 切 READY → 2s 后自动采集）
+    flow_state_sub_ = create_subscription<std_msgs::msg::String>(
+        "/flow/state", rclcpp::QoS(1).transient_local().reliable(),
+        [this](const std_msgs::msg::String& m) {
+          handle_flow_state(m.data);
+        });
+    cloud_upload_state_sub_ = create_subscription<std_msgs::msg::String>(
+        "/cloud/upload_state", rclcpp::QoS(1).transient_local().reliable(),
+        [this](const std_msgs::msg::String& m) {
+          if (m.data == "UPLOADING") {
+            model_.show_transient("UPLOADING", 1500);
+          } else if (m.data == "UPLOADED") {
+            model_.show_transient("UPLOAD OK", 2000);
+          } else if (m.data == "UPLOAD_FAILED") {
+            model_.show_transient("UPLOAD FAIL", 2500);
+          }
+        });
+
+    // 指纹识别结果订阅（验证成功 → 切 READY，随后进入采集页等待 K2）
     finger_sub_ = create_subscription<std_msgs::msg::Bool>(
         "/fingerprint/result", 10,
         [this](const std_msgs::msg::Bool& m) {
           RCLCPP_INFO(get_logger(), "FP callback: data=%s screen=%d",
                       m.data ? "true" : "false", (int)model_.current_screen());
           if (m.data) {
-            if (model_.current_screen() != ScreenId::FINGER_LOGIN ||
-                auto_start_scheduled_) {
-              return;  // 不在指纹验证屏 或 已触发过
+            if (model_.current_screen() != ScreenId::FINGER_LOGIN) {
+              return;  // 不在指纹验证屏
             }
             model_.set_operator(fp_operator_);  // FINGER_LOGIN → READY (来自 /fingerprint/operator_id)
-            auto_start_scheduled_ = true;
-            auto_start_timer_ = create_wall_timer(
-                std::chrono::seconds(2),
-                [this]() {
-                  using edge_agent_msgs::msg::SessionState;
-                  auto msg = std::make_unique<SessionState>();
-                  msg->state = SessionState::STATE_RECORDING;
-                  msg->operator_id = model_.state().operator_name;
-                  session_state_pub_->publish(std::move(msg));
-                  RCLCPP_INFO(get_logger(), "指纹登录 → 自动开始采集");
-                  auto_start_timer_->cancel();
-                });
+            RCLCPP_INFO(get_logger(), "指纹登录成功 -> 等待 K2 开始采集");
           } else {
             if (model_.current_screen() == ScreenId::FINGER_LOGIN) {
               model_.show_transient("验证失败", 1500);
@@ -127,12 +144,11 @@ class UiNode : public rclcpp::Node {
           RCLCPP_INFO(get_logger(), "SS callback: state=%s op=%s screen=%d pending=%d rec_started=%d",
                       state.c_str(), m.operator_id.c_str(), (int)model_.current_screen(),
                       (int)pending_recording_, (int)recording_started_);
-          // READY 屏 2 秒停留期间：记录 RECORDING 来过，但先保持 READY 屏。
+          // READY 屏 2 秒停留期间不接受下游采集状态，避免绕过 K2 自动开录。
           if (model_.current_screen() == ScreenId::READY &&
               state != "READY" && state != "IDLE" && state != "ERROR") {
-            if (state == "RECORDING") {
-              pending_recording_ = true;
-            }
+            RCLCPP_INFO(get_logger(), "READY holds until K2; ignore state=%s",
+                        state.c_str());
             return;  // 屏仍在 READY → 忽略下游消息
           }
           model_.set_session_state(state);
@@ -195,11 +211,9 @@ class UiNode : public rclcpp::Node {
             }
           }
 
-          bool has_error = false;
           for (const auto& status : m.status) {
             if (status.level >= diagnostic_msgs::msg::DiagnosticStatus::ERROR) {
               model_.set_alert(status.name + " failed", false);
-              has_error = true;
               break;
             }
           }
@@ -267,14 +281,37 @@ class UiNode : public rclcpp::Node {
     return paused_elapsed_s_ + static_cast<uint32_t>(elapsed.seconds());
   }
 
-  void refresh() {
-    // 录制计时：每秒更新；如果 recording_started_ 被误关（残留消息导致）
-    // 但屏还在 RECORDING，自动重启计时
-    if (model_.current_screen() == ScreenId::RECORDING) {
-      if (!recording_started_) {
-        recording_started_ = true;
-        recording_start_ = now();
+  void handle_flow_state(const std::string& state) {
+    RCLCPP_INFO(get_logger(), "flow_state=%s screen=%d",
+                state.c_str(), (int)model_.current_screen());
+    if (state == "HOME") {
+      flow_active_ = false;
+      recording_started_ = false;
+      paused_elapsed_s_ = 0;
+      pending_recording_ = false;
+      ready_started_ns_ = 0;
+      init_timeout_ns_ = 0;
+      init_max_items_ = 0;
+      init_first_render_done_ = false;
+      last_rendered_recording_s_ = UINT32_MAX;
+      model_.set_screen_home();
+    } else if (state == "STARTING" || state == "RUNNING") {
+      flow_active_ = true;
+      if (model_.current_screen() == ScreenId::HOME) {
+        model_.set_screen_init();
       }
+    } else if (state == "DONE") {
+      flow_active_ = true;
+      model_.set_session_state("DONE");
+    } else if (state == "CLEANING") {
+      flow_active_ = true;
+      model_.show_transient("CLEANING", 1500);
+    }
+  }
+
+  void refresh() {
+    // 录制计时：只有 K2 触发 RECORDING 后才更新。
+    if (model_.current_screen() == ScreenId::RECORDING && recording_started_) {
       const uint32_t s = elapsed_recording_seconds();
       if (s != last_rendered_recording_s_) {
         last_rendered_recording_s_ = s;
@@ -282,21 +319,18 @@ class UiNode : public rclcpp::Node {
       }
     }
 
-    // READY 屏停留 2 秒后让出控制权
+    // READY 屏停留 2 秒后进入采集页，但计时保持 00:00，等待 K2 开始。
     if (model_.current_screen() == ScreenId::READY) {
       if (ready_started_ns_ == 0) {
         ready_started_ns_ = now().nanoseconds();
       } else if (now().nanoseconds() - ready_started_ns_ >= 2000000000LL) {
         ready_started_ns_ = 0;
-        if (recording_started_ || pending_recording_) {
-          pending_recording_ = false;
-          recording_started_ = true;    // ⚠️ 必须设！否则计时永远是 0
-          recording_start_ = now();
-          paused_elapsed_s_ = 0;
-          model_.set_screen_recording();
-        } else {
-          model_.set_screen_finger_login();
-        }
+        pending_recording_ = false;
+        recording_started_ = false;
+        paused_elapsed_s_ = 0;
+        last_rendered_recording_s_ = UINT32_MAX;
+        model_.set_recording_elapsed(0);
+        model_.set_screen_recording();
       }
     } else {
       ready_started_ns_ = 0;
@@ -359,6 +393,13 @@ class UiNode : public rclcpp::Node {
 
     // 2) 根据当前屏绘制内容
     switch (model_.current_screen()) {
+      case ScreenId::HOME: {
+        oled_->draw_small_text(0, 0, "==HOME==");
+        oled_->draw_small_text(36, 2, "STANDBY");
+        oled_->draw_small_text(12, 4, "HOLD K1 START");
+        oled_->draw_small_text(30, 6, "K1 DISP");
+        break;
+      }
       case ScreenId::INIT: {
         // 标题 + 中文"系统自检" + 进度条 + 百分数
         oled_->draw_small_text(0, 0, "=SYS CHECK=");
@@ -405,6 +446,13 @@ class UiNode : public rclcpp::Node {
         oled_->draw_small_text(0, 6, op);
         break;
       }
+      case ScreenId::COUNTDOWN: {
+        oled_->draw_small_text(0, 0, "==COUNTDOWN==");
+        char n[8];
+        std::snprintf(n, sizeof(n), "%d", model_.state().countdown_seconds);
+        oled_->draw_small_text(60, 3, n);
+        break;
+      }
       case ScreenId::RECORDING: {
         oled_->draw_small_text(0, 0, "==RECORDING==");
         oled_->draw_dot(10, 28, 8, true);  // 红点
@@ -448,6 +496,7 @@ class UiNode : public rclcpp::Node {
         std::snprintf(td, sizeof(td), "%02u:%02u:%02u",
                       sd / 3600, (sd / 60) % 60, sd % 60);
         oled_->draw_small_text(40, 4, td);
+        oled_->draw_small_text(16, 6, "HOLD K1 HOME");
         break;
       }
       case ScreenId::ERROR: {
@@ -493,6 +542,7 @@ class UiNode : public rclcpp::Node {
   uint32_t paused_elapsed_s_ = 0;
   std::set<std::string> online_devices_;
   bool oled_on_ = true;  // OLED 当前开关状态
+  bool flow_active_ = false;
 
   rclcpp::Subscription<edge_agent_msgs::msg::SessionState>::SharedPtr session_sub_;
   rclcpp::Subscription<edge_agent_msgs::msg::DeviceStatus>::SharedPtr status_sub_;
@@ -500,39 +550,35 @@ class UiNode : public rclcpp::Node {
   rclcpp::Subscription<diagnostic_msgs::msg::DiagnosticArray>::SharedPtr diagnostics_sub_;
   rclcpp::Subscription<edge_agent_msgs::msg::SystemAlert>::SharedPtr alert_sub_;
   rclcpp::Subscription<edge_agent_msgs::msg::ButtonEvent>::SharedPtr button_sub_;
+  rclcpp::Subscription<std_msgs::msg::String>::SharedPtr flow_state_sub_;
+  rclcpp::Subscription<std_msgs::msg::String>::SharedPtr cloud_upload_state_sub_;
   rclcpp::Subscription<std_msgs::msg::Bool>::SharedPtr finger_sub_;
   rclcpp::Subscription<std_msgs::msg::String>::SharedPtr fp_operator_sub_;
   std::string fp_operator_ = "op001";
   rclcpp::Publisher<edge_agent_msgs::msg::SystemAlert>::SharedPtr alert_pub_;
   rclcpp::Publisher<edge_agent_msgs::msg::SessionState>::SharedPtr session_state_pub_;
+  rclcpp::Client<rosbag2_interfaces::srv::Pause>::SharedPtr bag_pause_client_;
+  rclcpp::Client<rosbag2_interfaces::srv::Resume>::SharedPtr bag_resume_client_;
+  rclcpp::Client<rosbag2_interfaces::srv::Stop>::SharedPtr bag_stop_client_;
 
   // 按键处理
   void handle_k1_long_press();
   void handle_k1_short_press();
+  void handle_k2_short_press();
+  void handle_k2_long_press();
   void handle_k3_short_press();
   void handle_k4_short_press();
+  bool request_bag_pause();
+  bool request_bag_resume();
+  bool request_bag_stop();
+  void publish_session_state(uint8_t state);
   rclcpp::TimerBase::SharedPtr timer_;
-  rclcpp::TimerBase::SharedPtr auto_start_timer_;
-  bool auto_start_scheduled_ = false;
 };
 
 void UiNode::handle_k1_long_press() {
-  RCLCPP_WARN(get_logger(), "K1 LONG PRESS (>=3s) -> POWER OFF");
-  // 1) 发 /system_alert（业务节点可选择响应）
-  if (alert_pub_) {
-    edge_agent_msgs::msg::SystemAlert sa;
-    sa.device_id = "ui";
-    sa.reason = static_cast<uint8_t>(13);  // 自定义 reason: POWER_OFF
-    sa.message = "K1 long press power off";
-    sa.ts = static_cast<uint64_t>(now().nanoseconds());
-    alert_pub_->publish(sa);
-  }
-  // 2) 屏全黑（关显示）
-  if (oled_ && oled_->is_open()) {
-    oled_->clear();
-    oled_->flush_buffer();
-  }
-  RCLCPP_INFO(get_logger(), "OLED cleared, power off sequence done");
+  RCLCPP_INFO(get_logger(),
+              "K1 LONG PRESS observed by UI, delegated to flow_control_node (screen=%d)",
+              (int)model_.current_screen());
 }
 
 void UiNode::handle_k4_short_press() {
@@ -541,11 +587,96 @@ void UiNode::handle_k4_short_press() {
     if (oled_on_) {
       oled_->set_display_enabled(true);
       model_.force_redraw();  // 强制下一帧重画屏
-      RCLCPP_INFO(get_logger(), "K4 SHORT PRESS -> DISPLAY ON");
+      RCLCPP_INFO(get_logger(), "K1 SHORT PRESS -> DISPLAY ON");
     } else {
       oled_->set_display_enabled(false);
-      RCLCPP_INFO(get_logger(), "K4 SHORT PRESS -> DISPLAY OFF");
+      RCLCPP_INFO(get_logger(), "K1 SHORT PRESS -> DISPLAY OFF");
     }
+  }
+}
+
+bool UiNode::request_bag_pause() {
+  if (!bag_pause_client_->wait_for_service(std::chrono::milliseconds(500))) {
+    RCLCPP_ERROR(get_logger(), "K2 PAUSE failed: /zing1_bag_recorder/pause unavailable");
+    model_.show_transient("REC ERR", 1500);
+    return false;
+  }
+  bag_pause_client_->async_send_request(
+      std::make_shared<rosbag2_interfaces::srv::Pause::Request>());
+  return true;
+}
+
+bool UiNode::request_bag_resume() {
+  if (!bag_resume_client_->wait_for_service(std::chrono::milliseconds(500))) {
+    RCLCPP_ERROR(get_logger(), "K2 START/RESUME failed: /zing1_bag_recorder/resume unavailable");
+    model_.show_transient("REC ERR", 1500);
+    return false;
+  }
+  bag_resume_client_->async_send_request(
+      std::make_shared<rosbag2_interfaces::srv::Resume::Request>());
+  return true;
+}
+
+bool UiNode::request_bag_stop() {
+  if (!bag_stop_client_->wait_for_service(std::chrono::milliseconds(500))) {
+    RCLCPP_ERROR(get_logger(), "K2 STOP failed: /zing1_bag_recorder/stop unavailable");
+    model_.show_transient("REC ERR", 1500);
+    return false;
+  }
+  bag_stop_client_->async_send_request(
+      std::make_shared<rosbag2_interfaces::srv::Stop::Request>());
+  return true;
+}
+
+void UiNode::publish_session_state(uint8_t state) {
+  auto msg = std::make_unique<edge_agent_msgs::msg::SessionState>();
+  msg->state = state;
+  msg->operator_id = model_.state().operator_name;
+  session_state_pub_->publish(std::move(msg));
+}
+
+void UiNode::handle_k2_short_press() {
+  using edge_agent_msgs::msg::SessionState;
+  switch (model_.current_screen()) {
+    case ScreenId::RECORDING:
+      if (recording_started_) {
+        if (!request_bag_pause()) return;
+        publish_session_state(SessionState::STATE_PAUSED);
+        RCLCPP_INFO(get_logger(), "K2 SHORT PRESS -> PAUSE CAPTURE");
+      } else {
+        if (!request_bag_resume()) return;
+        publish_session_state(SessionState::STATE_RECORDING);
+        RCLCPP_INFO(get_logger(), "K2 SHORT PRESS -> START CAPTURE");
+      }
+      break;
+    case ScreenId::PAUSED:
+      if (!request_bag_resume()) return;
+      publish_session_state(SessionState::STATE_RECORDING);
+      RCLCPP_INFO(get_logger(), "K2 SHORT PRESS -> RESUME CAPTURE");
+      break;
+    default:
+      RCLCPP_INFO(get_logger(), "K2 SHORT PRESS ignored, screen=%d",
+                  (int)model_.current_screen());
+      break;
+  }
+}
+
+void UiNode::handle_k2_long_press() {
+  using edge_agent_msgs::msg::SessionState;
+  switch (model_.current_screen()) {
+    case ScreenId::RECORDING:
+    case ScreenId::PAUSED:
+      if (!request_bag_stop()) return;
+      paused_elapsed_s_ = elapsed_recording_seconds();
+      recording_started_ = false;
+      model_.set_recording_elapsed(paused_elapsed_s_);
+      publish_session_state(SessionState::STATE_STOPPING);
+      RCLCPP_INFO(get_logger(), "K2 LONG PRESS -> STOP CAPTURE");
+      break;
+    default:
+      RCLCPP_INFO(get_logger(), "K2 LONG PRESS ignored, screen=%d",
+                  (int)model_.current_screen());
+      break;
   }
 }
 
@@ -587,6 +718,7 @@ void UiNode::handle_k1_short_press() {
     case ScreenId::STOPPING:
     case ScreenId::ERROR:
     case ScreenId::INIT:
+    case ScreenId::HOME:
     default:
       // 其他屏的 K1 短按语义待后续定义
       break;
